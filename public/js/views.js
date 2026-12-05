@@ -26,6 +26,7 @@ const ICONS = {
   gems: '<svg viewBox="0 0 24 24"><path d="m7 3 5 4 5-4 5 8-10 10L2 11 7 3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
   copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M15 5H6a1 1 0 0 0-1 1v9" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>',
   pin: '<svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 3v2H6v-2l4-3-1-6Zm3 11v7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+  chat: '<svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
 };
 
 export { ICONS };
@@ -69,7 +70,7 @@ export function renderRail() {
   const dmUnread = [...state.unread.values()].reduce((a, b) => a + b, 0);
   rail.innerHTML = `
     <button class="rail-btn rail-home${homeActive ? ' is-active' : ''}" data-action="home" title="Direct Messages">
-      <span class="rail-pill"></span>KZ
+      <span class="rail-pill"></span>${ICONS.chat}
       ${dmUnread && !homeActive ? `<span class="rail-badge">${dmUnread > 99 ? '99+' : dmUnread}</span>` : ''}
     </button>
     <div class="rail-sep"></div>
@@ -95,7 +96,7 @@ function classes(...parts) {
 function mobileServersHtml() {
   const homeActive = state.view.type !== 'guild';
   return `<div class="mobile-servers" aria-label="Servers">
-    <button class="rail-btn rail-home${homeActive ? ' is-active' : ''}" data-action="home" title="Home"><span class="rail-pill"></span>KZ</button>
+    <button class="rail-btn rail-home${homeActive ? ' is-active' : ''}" data-action="home" title="Direct Messages"><span class="rail-pill"></span>${ICONS.chat}</button>
     <div class="rail-sep"></div>
     ${state.guilds.map((guild) => {
       const active = state.view.type === 'guild' && state.view.id === guild.id;
@@ -167,14 +168,20 @@ export function renderSidebar() {
       .sort((a, b) => (state.messages.get(b.dm.id)?.at(-1)?.createdAt || b.dm.createdAt) - (state.messages.get(a.dm.id)?.at(-1)?.createdAt || a.dm.createdAt));
     pane += `
       <div class="guild-head" style="cursor:default">
-        <h2>Home</h2>
+        <h2>Direct Messages</h2>
       </div>
       <div class="sidebar-search">
-        <input id="dmSearch" type="search" placeholder="Find a conversation" value="${esc(state.friendFilter)}" autocomplete="off" />
+        <input id="dmSearch" type="search" placeholder="Find or start a conversation" value="${esc(state.friendFilter)}" autocomplete="off" />
       </div>
       <button class="nav-item${state.view.type === 'friends' ? ' is-active' : ''}" data-action="friends">
         ${ICONS.peopleNav}<span class="grow">Friends</span>
         ${state.friends.incoming.length ? `<span class="unread">${state.friends.incoming.length}</span>` : ''}
+      </button>
+      <button class="nav-item" data-action="add-friend-focus">
+        ${ICONS.personAdd}<span class="grow">Add Friend</span>
+      </button>
+      <button class="nav-item" data-action="new-dm">
+        ${ICONS.plus}<span class="grow">New DM</span>
       </button>
       <div class="channel-section">
         <span>Direct Messages</span>
@@ -182,7 +189,7 @@ export function renderSidebar() {
       </div>
       <div class="channel-list">
         ${dms.map((row) => dmRow(row.dm)).join('')}
-        ${dms.length ? '' : '<p class="hint-line" style="padding:0 16px">No conversations yet. Add a friend or start a DM.</p>'}
+        ${dms.length ? '' : '<p class="hint-line" style="padding:0 16px">No DMs yet. Add a friend ya New DM dabao.</p>'}
       </div>`;
   }
 
