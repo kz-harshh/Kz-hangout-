@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: kz-hangout
+    runtime: node
+    plan: free
+    buildCommand: "echo no-build"
+    startCommand: "node server/server.js"
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HOST
+        value: "0.0.0.0"
+      # Free plan has no persistent disk; data/uploads reset on restart.
+      # For persistence, upgrade plan and attach a disk, then set:
+      # - key: KZ_DATA_DIR
+      #   value: /var/data
+      # - key: KZ_UPLOAD_DIR
+      #   value: /var/data/uploads

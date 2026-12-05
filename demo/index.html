@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Demo Chat — banao khud se</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100dvh; display: flex; flex-direction: column;
+    font: 15px/1.45 system-ui, "Segoe UI", Roboto, sans-serif;
+    background: #1e1f22; color: #dbdee1;
+  }
+  header { padding: 14px 16px; background: #2b2d31; border-bottom: 1px solid #111214; }
+  header b { color: #fff; }
+  #log { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { background: #2b2d31; border-radius: 8px; padding: 8px 10px; max-width: 90%; }
+  .msg .who { color: #949cf7; font-weight: 700; font-size: 13px; margin-right: 8px; }
+  .msg .at { color: #80848e; font-size: 11px; }
+  .msg p { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; }
+  form { display: flex; gap: 8px; padding: 10px; background: #2b2d31; border-top: 1px solid #111214; }
+  input, button { font: inherit; border-radius: 6px; border: none; }
+  input { flex: 1; min-width: 0; padding: 10px 12px; background: #383a40; color: #fff; }
+  input#name { flex: 0 0 110px; }
+  button { padding: 10px 16px; background: #5865f2; color: #fff; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  #status { font-size: 12px; color: #f0b232; padding: 0 16px 8px; }
+  @media (max-width: 520px) {
+    form { flex-wrap: wrap; }
+    input#name { flex: 1 1 100%; }
+  }
+</style>
+</head>
+<body>
+  <header><b># general</b> — demo chat (bina framework)</header>
+  <div id="log" aria-live="polite"></div>
+  <div id="status"></div>
+  <form id="form">
+    <input id="name" maxlength="20" placeholder="naam" autocomplete="nickname" />
+    <input id="text" maxlength="500" placeholder="Message bhejo…" autocomplete="off" required />
+    <button id="send" type="submit">Send</button>
+  </form>
+  <script src="/app.js"></script>
+</body>
+</html>
