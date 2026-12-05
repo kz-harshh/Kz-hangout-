@@ -146,6 +146,8 @@ svg { width: 20px; height: 20px; display: block; }
   background: linear-gradient(135deg, #5865f2, #eb459e 70%, #f0b232);
   box-shadow: 0 6px 18px rgba(88, 101, 242, 0.45);
 }
+
+.brand-logo { object-fit: cover; display: block; background: #1e1f22; padding: 0; }
 .brand h1 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
 .brand-sub { margin: 2px 0 0; color: var(--faint); font-size: 13px; }
 
@@ -1154,11 +1156,11 @@ svg { width: 20px; height: 20px; display: block; }
 .sdot.dnd { background: var(--red); }
 .sdot.offline { background: #80848e; }
 
-/* ---------------- mobile ---------------- */
-@media (max-width: 940px) {
-  .members { width: 210px; }
-}
+/* ---------------- sidebar split (mobile: servers left, channels right) ---------------- */
+.sidebar-split { display: contents; }
+.sidebar-pane { display: contents; }
 
+/* ---------------- mobile ---------------- */
 @media (max-width: 820px) {
   .app { grid-template-columns: minmax(0, 1fr); }
   .rail { display: none; }
@@ -1168,7 +1170,7 @@ svg { width: 20px; height: 20px; display: block; }
     top: 0;
     bottom: 0;
     left: 0;
-    width: min(84vw, 300px);
+    width: min(92vw, 340px);
     transform: translateX(-103%);
     transition: transform 0.22s ease;
     box-shadow: 12px 0 32px rgba(0, 0, 0, 0.4);
@@ -1180,18 +1182,27 @@ svg { width: 20px; height: 20px; display: block; }
     z-index: 65;
     background: rgba(0, 0, 0, 0.55);
   }
+  .sidebar-split { display: flex; min-height: 100%; height: 100%; }
+  .sidebar-pane { display: flex; flex-direction: column; min-width: 0; flex: 1; overflow-y: auto; overflow-x: hidden; }
   .mobile-servers {
     display: flex;
+    flex-direction: column;
+    align-items: center;
     gap: 8px;
-    padding: 10px;
-    overflow-x: auto;
+    padding: 12px 8px;
+    width: 68px;
+    min-width: 68px;
+    overflow-y: auto;
+    overflow-x: hidden;
     background: var(--rail);
     flex: none;
     scrollbar-width: none;
+    border-right: 1px solid #1a1b1e;
   }
   .mobile-servers::-webkit-scrollbar { display: none; }
-  .mobile-servers .rail-btn { width: 42px; height: 42px; border-radius: 12px; font-size: 13px; }
-  .mobile-servers .rail-pill { display: none; }
+  .mobile-servers .rail-btn { width: 46px; height: 46px; border-radius: 14px; font-size: 14px; flex: none; }
+  .mobile-servers .rail-sep { width: 28px; height: 2px; }
+  .mobile-servers .rail-pill { display: block; }
   .chat-header { padding-left: 6px; }
   .chat-header .hamburger { display: inline-flex; }
   .chat-header h3 { max-width: 45vw; }

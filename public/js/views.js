@@ -94,14 +94,15 @@ function classes(...parts) {
 
 function mobileServersHtml() {
   const homeActive = state.view.type !== 'guild';
-  return `<div class="mobile-servers">
-    <button class="rail-btn rail-home${homeActive ? ' is-active' : ''}" data-action="home" title="Home">KZ</button>
+  return `<div class="mobile-servers" aria-label="Servers">
+    <button class="rail-btn rail-home${homeActive ? ' is-active' : ''}" data-action="home" title="Home"><span class="rail-pill"></span>KZ</button>
+    <div class="rail-sep"></div>
     ${state.guilds.map((guild) => {
       const active = state.view.type === 'guild' && state.view.id === guild.id;
-      return `<button class="rail-btn${active ? ' is-active' : ''}" data-action="guild" data-id="${guild.id}" title="${esc(guild.name)}">${guildIcon(guild)}</button>`;
+      return `<button class="rail-btn${active ? ' is-active' : ''}" data-action="guild" data-id="${guild.id}" title="${esc(guild.name)}"><span class="rail-pill"></span>${guildIcon(guild)}</button>`;
     }).join('')}
     <button class="rail-btn rail-add" data-action="add-server" title="Add a server">+</button>
-    <button class="rail-btn" data-action="join-server" title="Join with an invite" style="color:#23a55a">${ICONS.personAdd}</button>
+    <button class="rail-btn" data-action="join-server" title="Join with an invite" style="color:#23a55a"><span class="rail-pill"></span>${ICONS.personAdd}</button>
   </div>`;
 }
 
@@ -124,11 +125,11 @@ export function renderSidebar() {
   if (!body || !panel) return;
 
   const guild = activeGuild();
-  let html = mobileServersHtml();
+  let pane = '';
 
   if (guild) {
     const info = boostInfo(guild.boostCount);
-    html += `
+    pane += `
       <div class="guild-head" data-action="guild-menu" data-id="${guild.id}" role="button" tabindex="0">
         <h2>${esc(guild.name)}</h2>
         ${info.level > 0 ? `<span class="pill pill-boost head-badge">💎 ${info.level}</span>` : ''}
@@ -164,7 +165,7 @@ export function renderSidebar() {
       .filter((row) => row.partner)
       .filter((row) => !q || displayName(row.partner).toLowerCase().includes(q) || row.partner.username.includes(q))
       .sort((a, b) => (state.messages.get(b.dm.id)?.at(-1)?.createdAt || b.dm.createdAt) - (state.messages.get(a.dm.id)?.at(-1)?.createdAt || a.dm.createdAt));
-    html += `
+    pane += `
       <div class="guild-head" style="cursor:default">
         <h2>Home</h2>
       </div>
@@ -185,7 +186,11 @@ export function renderSidebar() {
       </div>`;
   }
 
-  body.innerHTML = html;
+  body.innerHTML = `
+    <div class="sidebar-split">
+      ${mobileServersHtml()}
+      <div class="sidebar-pane">${pane}</div>
+    </div>`;
 
   const me = state.me;
   if (!me) { panel.innerHTML = ''; return; }
@@ -421,7 +426,7 @@ export function renderMessages({ stickToBottom = false } = {}) {
     const first = group[0];
     const day = new Date(first.createdAt).toDateString();
     if (day !== lastDay) {
-      html += `<div class="day-divider"><span>${esc(dayLabel(first.createdAt))}</span></div>`;
+      pane += `<div class="day-divider"><span>${esc(dayLabel(first.createdAt))}</span></div>`;
       lastDay = day;
     }
     html += messageGroupHtml(group, guild, ref);
