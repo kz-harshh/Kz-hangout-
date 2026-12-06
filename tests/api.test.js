@@ -13,7 +13,7 @@ const { createApp } = require('../server/app');
 async function boot() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kzh-data-'));
   const uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kzh-up-'));
-  const app = createApp({ dataDir, uploadDir });
+  const app = await createApp({ dataDir, uploadDir });
   const server = http.createServer(app.handle);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -27,7 +27,7 @@ async function boot() {
     async close() {
       try { server.closeAllConnections(); } catch { /* ignore */ }
       await new Promise((resolve) => server.close(resolve));
-      app.dispose();
+      await app.dispose();
     },
   };
 }

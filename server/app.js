@@ -82,7 +82,7 @@ const MIME = {
 
 const DUMMY_HASH = `scrypt$00112233445566778899aabbccddeeff$${'0'.repeat(128)}`;
 
-function createApp(opts = {}) {
+async function createApp(opts = {}) {
   const rootDir = path.join(__dirname, '..');
   const publicDir = path.resolve(opts.publicDir || path.join(rootDir, 'public'));
   const dataDir = path.resolve(opts.dataDir || path.join(rootDir, 'data'));
@@ -91,8 +91,8 @@ function createApp(opts = {}) {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(uploadDir, { recursive: true });
 
-  const store = new Store(dataDir);
-  store.load();
+  const store = new Store(dataDir, { databaseUrl: opts.databaseUrl || process.env.DATABASE_URL || '' });
+  await store.init();
   const hub = new Hub();
   const rateBuckets = new Map();
 
@@ -1104,9 +1104,9 @@ function createApp(opts = {}) {
     }
   }
 
-  function dispose() {
+  async function dispose() {
     clearInterval(heartbeat);
-    store.flush();
+    await store.close();
   }
 
   return {

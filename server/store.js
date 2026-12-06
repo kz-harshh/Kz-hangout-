@@ -12,6 +12,24 @@ const {
   canViewChannel,
 } = require('./permissions');
 
+function createDbPool(connectionString) {
+  if (!connectionString) return null;
+  let Pg;
+  try { Pg = require('pg'); } catch (err) {
+    console.error('[kzh] DATABASE_URL set but pg package is not installed. Run: npm install');
+    throw err;
+  }
+  const pool = new Pg.Pool({
+    connectionString,
+    ssl: /sslmode=require/i.test(connectionString) ? { rejectUnauthorized: false } : undefined,
+    max: 2,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
+  });
+  pool.on('error', (err) => console.error('[kzh] pg pool error:', err.message));
+  return pool;
+}
+
 const DB_VERSION = 3;
 const SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
 const MAX_MESSAGES_PER_CHANNEL = 400;
@@ -323,27 +341,104 @@ function migrate(raw) {
 }
 
 class Store {
-  constructor(dir) {
+  constructor(dir, opts = {}) {
     this.dir = dir;
     this.file = path.join(dir, 'db.json');
     this.db = emptyDb();
     this.messageIndex = new Map();
     this.channelIndex = new Map();
     this._saveTimer = null;
+    this._dbUrl = opts.databaseUrl || process.env.DATABASE_URL || '';
+    this._pool = null;
+    this._dbReady = Promise.resolve();
+    this._lastSavedJson = '';
   }
 
-  load() {
+  async init() {
     fs.mkdirSync(this.dir, { recursive: true });
-    let raw = null;
+    if (this._dbUrl) {
+      this._pool = createDbPool(this._dbUrl);
+      await this._initDb();
+      const loaded = await this._loadDb();
+      if (loaded) {
+        this.db = migrate(loaded);
+        this.reindex();
+        this._writeLocalFile();
+        console.log('[kzh] loaded state from Postgres');
+        return this.db;
+      }
+      // First run with DB: migrate existing local file into DB if present.
+      const local = this._readLocalFile();
+      this.db = migrate(local);
+      this.reindex();
+      await this._saveDb();
+      this._writeLocalFile();
+      console.log('[kzh] seeded Postgres from local/empty state');
+      return this.db;
+    }
+
+    const raw = this._readLocalFile();
+    this.db = migrate(raw);
+    this.reindex();
+    return this.db;
+  }
+
+  _readLocalFile() {
     try {
-      raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      return JSON.parse(fs.readFileSync(this.file, 'utf8'));
     } catch (err) {
-      if (err.code !== 'ENOENT') {
+      if (err && err.code !== 'ENOENT') {
         const bad = `${this.file}.corrupt-${Date.now()}`;
         try { fs.renameSync(this.file, bad); } catch { /* ignore */ }
         console.error('[kzh] corrupt database moved to', bad);
       }
     }
+    return null;
+  }
+
+  _writeLocalFile() {
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(this.db));
+      fs.renameSync(tmp, this.file);
+    } catch (err) {
+      console.error('[kzh] failed to save local database cache:', err.message);
+    }
+  }
+
+  async _initDb() {
+    await this._pool.query(`
+      CREATE TABLE IF NOT EXISTS kz_state (
+        id TEXT PRIMARY KEY,
+        value JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+  }
+
+  async _loadDb() {
+    const res = await this._pool.query('SELECT value FROM kz_state WHERE id = $1', ['main']);
+    if (!res.rows.length) return null;
+    return res.rows[0].value;
+  }
+
+  async _saveDb() {
+    if (!this._pool) return;
+    const json = JSON.stringify(this.db);
+    if (json === this._lastSavedJson) return;
+    await this._pool.query(
+      `INSERT INTO kz_state (id, value, updated_at)
+       VALUES ($1, $2::jsonb, NOW())
+       ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      ['main', json]
+    );
+    this._lastSavedJson = json;
+  }
+
+  // Backward-compatible sync load for tests/old callers (file mode only).
+  load() {
+    fs.mkdirSync(this.dir, { recursive: true });
+    const raw = this._readLocalFile();
     this.db = migrate(raw);
     this.reindex();
     return this.db;
@@ -377,12 +472,20 @@ class Store {
       clearTimeout(this._saveTimer);
       this._saveTimer = null;
     }
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    try {
-      fs.writeFileSync(tmp, JSON.stringify(this.db));
-      fs.renameSync(tmp, this.file);
-    } catch (err) {
-      console.error('[kzh] failed to save database:', err.message);
+    this._writeLocalFile();
+    if (this._pool) {
+      this._dbReady = this._saveDb().catch((err) => {
+        console.error('[kzh] failed to save database to Postgres:', err.message);
+      });
+    }
+  }
+
+  async close() {
+    this.flush();
+    try { await this._dbReady; } catch { /* ignore */ }
+    if (this._pool) {
+      try { await this._pool.end(); } catch { /* ignore */ }
+      this._pool = null;
     }
   }
 
