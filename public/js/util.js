@@ -6,6 +6,7 @@ export const PERMISSIONS = [
   ['manage_roles', 'Manage Roles'],
   ['manage_messages', 'Manage Messages'],
   ['kick_members', 'Kick Members'],
+  ['view_channel', 'View Channels'],
   ['send_messages', 'Send Messages'],
   ['add_reactions', 'Add Reactions'],
   ['attach_files', 'Attach Files'],
@@ -139,6 +140,40 @@ export function permissionsOf(guild, userId) {
 
 export function hasPerm(guild, userId, perm) {
   const set = permissionsOf(guild, userId);
+  return set.has('*') || set.has(perm);
+}
+
+export function channelPermissions(guild, channel, userId) {
+  const base = permissionsOf(guild, userId);
+  if (base.has('*')) return new Set(['*']);
+  const out = new Set(base);
+  const member = memberOf(guild, userId);
+  if (!member || !channel) return out;
+  const overwrites = channel.overwrites || {};
+  const everyone = (guild.roles || []).find((r) => r.isEveryone);
+  const apply = (ow) => {
+    if (!ow) return;
+    for (const p of ow.deny || []) out.delete(p);
+    for (const p of ow.allow || []) out.add(p);
+  };
+  if (everyone && overwrites[everyone.id]) apply(overwrites[everyone.id]);
+  const roleAllows = new Set();
+  const roleDenies = new Set();
+  for (const role of guild.roles || []) {
+    if (role.isEveryone) continue;
+    if (!(member.roles || []).includes(role.id)) continue;
+    const ow = overwrites[role.id];
+    if (!ow) continue;
+    for (const p of ow.allow || []) roleAllows.add(p);
+    for (const p of ow.deny || []) roleDenies.add(p);
+  }
+  for (const p of roleDenies) out.delete(p);
+  for (const p of roleAllows) out.add(p);
+  return out;
+}
+
+export function hasChannelPerm(guild, channel, userId, perm) {
+  const set = channelPermissions(guild, channel, userId);
   return set.has('*') || set.has(perm);
 }
 

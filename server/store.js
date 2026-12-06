@@ -8,9 +8,11 @@ const {
   PERMISSIONS,
   DEFAULT_EVERYONE_PERMISSIONS,
   MAX_BOOSTS_PER_USER,
+  normalizeOverwriteMap,
+  canViewChannel,
 } = require('./permissions');
 
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
 const MAX_MESSAGES_PER_CHANNEL = 400;
 const MAX_ROLES = 25;
@@ -51,12 +53,26 @@ function normalizeUser(input) {
   };
 }
 
+function cleanChannelLabel(value) {
+  // Allow unicode/emoji/custom lettering (e.g. 💬-𝑮𝑬𝑵𝑬𝑹𝑨𝑳-𝑪𝑯𝑨𝑻), but strip control chars.
+  const name = String(value == null ? '' : value)
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+    .slice(0, 48);
+  return name || '';
+}
+
 function normalizeChannel(input, index) {
   if (!input || typeof input !== 'object' || !input.id) return null;
+  const fallback = `channel-${index || 1}`;
+  const rawName = cleanChannelLabel(input.name);
+  const legacy = str(input.name, 40).toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9\-]/g, '').replace(/^-+|-+$/g, '');
   return {
     id: String(input.id),
-    name: str(input.name, 32).toLowerCase().replace(/\s+/g, '-') || 'channel-' + index,
+    name: rawName || legacy || fallback,
     topic: str(input.topic, 120),
+    category: str(input.category, 40),
+    overwrites: normalizeOverwriteMap(input.overwrites),
     createdAt: num(input.createdAt, Date.now()),
   };
 }
@@ -102,7 +118,7 @@ function normalizeGuild(input) {
   const members = membersRaw.map(normalizeMember).filter(Boolean);
   if (!members.length) return null;
   if (!channels.length) {
-    channels.push({ id: randomId('c_', 10), name: 'general', topic: '', createdAt: Date.now() });
+    channels.push({ id: randomId('c_', 10), name: 'general', topic: '', category: 'TEXT CHANNELS', overwrites: {}, createdAt: Date.now() });
   }
 
   let roles = (Array.isArray(input.roles) ? input.roles : []).map(normalizeRole).filter(Boolean);
@@ -121,6 +137,8 @@ function normalizeGuild(input) {
     everyone.position = 0;
     everyone.isEveryone = true;
     everyone.color = '#949ba4';
+    // Migration: existing servers pre-view_channel need it so channels remain visible.
+    if (!everyone.permissions.includes('view_channel')) everyone.permissions.push('view_channel');
   }
 
   const used = new Set([everyone.id]);
@@ -150,6 +168,12 @@ function normalizeGuild(input) {
   const moderator = others.find((r) => r.name === 'Moderator');
 
   roles = [everyone, ...others];
+  // Migration: preserve visibility for existing roles that predate view_channel.
+  for (const role of roles) {
+    if (!role.permissions.includes('view_channel') && role.permissions.some((p) => ['send_messages', 'add_reactions', 'attach_files', 'manage_messages', 'manage_channels', 'manage_roles', 'manage_server', 'administrator'].includes(p))) {
+      role.permissions.push('view_channel');
+    }
+  }
   const roleIds = new Set(roles.map((r) => r.id));
 
   for (const member of members) {
@@ -175,9 +199,14 @@ function normalizeGuild(input) {
 
   const ownerId = memberIds.has(String(input.ownerId)) ? String(input.ownerId) : members[0].userId;
 
+  const icon = typeof input.icon === 'string' && /^\/uploads\/[a-z0-9]+\.(png|jpg|jpeg|gif|webp)$/i.test(input.icon)
+    ? input.icon
+    : '';
+
   return {
     id: String(input.id),
     name: str(input.name, 48) || 'Server',
+    icon,
     ownerId,
     invite: str(input.invite, 16) || randomId('', 8),
     createdAt: num(input.createdAt, Date.now()),
@@ -442,10 +471,11 @@ class Store {
     const guild = {
       id: randomId('g_', 10),
       name: str(name, 48) || 'Server',
+      icon: '',
       ownerId,
       invite,
       createdAt: Date.now(),
-      channels: [{ id: randomId('c_', 10), name: 'general', topic: '', createdAt: Date.now() }],
+      channels: [{ id: randomId('c_', 10), name: 'general', topic: '', category: 'TEXT CHANNELS', overwrites: {}, createdAt: Date.now() }],
       roles: [
         {
           id: randomId('r_', 10),
@@ -500,11 +530,13 @@ class Store {
     return { deleted: false, removed: true };
   }
 
-  addChannel(guild, { name, topic }) {
+  addChannel(guild, { name, topic, category, overwrites }) {
     const channel = {
       id: randomId('c_', 10),
       name,
       topic: str(topic, 120),
+      category: str(category, 40),
+      overwrites: normalizeOverwriteMap(overwrites),
       createdAt: Date.now(),
     };
     guild.channels.push(channel);
@@ -516,6 +548,8 @@ class Store {
   updateChannel(channel, patch) {
     if (typeof patch.name === 'string' && patch.name) channel.name = patch.name;
     if (typeof patch.topic === 'string') channel.topic = str(patch.topic, 120);
+    if (typeof patch.category === 'string') channel.category = str(patch.category, 40);
+    if (patch.overwrites && typeof patch.overwrites === 'object') channel.overwrites = normalizeOverwriteMap(patch.overwrites);
     this.scheduleSave();
     return channel;
   }
@@ -692,12 +726,16 @@ class Store {
   canAccessChannel(userId, ref) {
     if (!ref) return false;
     if (ref.type === 'dm') return ref.dm.userIds.includes(userId);
-    return Boolean(this.memberOf(ref.guild, userId));
+    if (!this.memberOf(ref.guild, userId)) return false;
+    return canViewChannel(ref.guild, ref.channel, userId);
   }
 
   audienceOf(ref) {
     if (!ref) return [];
-    return ref.type === 'dm' ? ref.dm.userIds.slice() : ref.guild.members.map((m) => m.userId);
+    if (ref.type === 'dm') return ref.dm.userIds.slice();
+    return ref.guild.members
+      .filter((m) => canViewChannel(ref.guild, ref.channel, m.userId))
+      .map((m) => m.userId);
   }
 
   /* ---------------- messages ---------------- */

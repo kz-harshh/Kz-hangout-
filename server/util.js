@@ -155,13 +155,15 @@ function cleanText(value, max) {
 }
 
 function cleanChannelName(value) {
-  return cleanText(value, 40)
-    .toLowerCase()
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9\-_]/g, '')
-    .replace(/-{2,}/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32);
+  // Allow unicode letters/numbers/emoji and common separators (e.g. 💬-𝑮𝑬𝑵𝑬𝑹𝑨𝑳-𝑪𝑯𝑨𝑻).
+  // Strip control chars, collapse whitespace, keep it readable.
+  const raw = String(value == null ? '' : value)
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+    .slice(0, 48);
+  // collapse runs of plain spaces to single space, preserve other unicode (including fancy letters/emoji)
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  return cleaned.slice(0, 48);
 }
 
 function safeFileName(name) {

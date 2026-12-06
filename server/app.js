@@ -11,6 +11,8 @@ const {
   hasPermission,
   highestRole,
   canManageRole,
+  canViewChannel,
+  hasChannelPermission,
 } = require('./permissions');
 const {
   HttpError,
@@ -130,14 +132,29 @@ function createApp(opts = {}) {
     };
   }
 
-  function publicGuild(guild) {
+  function publicChannel(channel) {
+    return {
+      id: channel.id,
+      name: channel.name,
+      topic: channel.topic || '',
+      category: channel.category || '',
+      overwrites: channel.overwrites || {},
+      createdAt: channel.createdAt,
+    };
+  }
+
+  function publicGuild(guild, viewerId = null) {
+    const channels = guild.channels
+      .filter((c) => !viewerId || canViewChannel(guild, c, viewerId))
+      .map(publicChannel);
     return {
       id: guild.id,
       name: guild.name,
+      icon: guild.icon || '',
       ownerId: guild.ownerId,
       invite: guild.invite,
       createdAt: guild.createdAt,
-      channels: guild.channels.map((c) => ({ id: c.id, name: c.name, topic: c.topic, createdAt: c.createdAt })),
+      channels,
       members: guild.members.map((m) => ({ userId: m.userId, roles: m.roles.slice(0, 10), joinedAt: m.joinedAt })),
       roles: guild.roles.map((r) => ({
         id: r.id,
@@ -225,10 +242,13 @@ function createApp(opts = {}) {
 
   function broadcastGuild(guild, event = 'guild:update') {
     if (!guild) return;
-    hub.broadcast(guildAudience(guild), event, {
-      guild: publicGuild(guild),
-      users: guildUsers(guild),
-    });
+    const users = guildUsers(guild);
+    for (const member of guild.members) {
+      hub.send(member.userId, event, {
+        guild: publicGuild(guild, member.userId),
+        users,
+      });
+    }
   }
 
   function sendPresence(userId) {
@@ -600,11 +620,11 @@ function createApp(opts = {}) {
     if (name.length < 2) throw new HttpError(400, 'Server name must be at least 2 characters.');
     if (store.guildsForUser(user.id).length >= 100) throw new HttpError(409, 'You are in too many servers.');
     const guild = store.createGuild({ name, ownerId: user.id });
-    hub.broadcast(guildAudience(guild), 'guild:new', {
-      guild: publicGuild(guild),
-      users: guildUsers(guild),
-    });
-    sendJson(ctx.res, 201, { guild: publicGuild(guild), users: guildUsers(guild) });
+    const users = guildUsers(guild);
+    for (const member of guild.members) {
+      hub.send(member.userId, 'guild:new', { guild: publicGuild(guild, member.userId), users });
+    }
+    sendJson(ctx.res, 201, { guild: publicGuild(guild, ctx.user.id), users });
   });
 
   on('POST', '/api/guilds/join', async (ctx) => {
@@ -617,20 +637,45 @@ function createApp(opts = {}) {
     if (store.memberOf(guild, user.id)) throw new HttpError(409, 'You are already a member of that server.');
     store.joinGuild(guild, user.id);
     broadcastGuild(guild);
-    sendJson(ctx.res, 200, { guild: publicGuild(guild), users: guildUsers(guild) });
+    sendJson(ctx.res, 200, { guild: publicGuild(guild, ctx.user.id), users: guildUsers(guild) });
   });
 
   on('PATCH', '/api/guilds/:guildId', async (ctx) => {
     const user = requireUser(ctx);
     const body = await ctx.json();
     const { guild } = requireGuild(ctx, ctx.params.guildId, { permission: 'manage_server' });
-    const name = cleanText(body.name, 48);
-    if (!name) throw new HttpError(400, 'Server name cannot be empty.');
-    guild.name = name;
+    if (body.name != null) {
+      const name = cleanText(body.name, 48);
+      if (!name) throw new HttpError(400, 'Server name cannot be empty.');
+      guild.name = name;
+    }
+    if (body.icon !== undefined) {
+      const icon = String(body.icon || '').trim();
+      if (!icon) {
+        guild.icon = '';
+      } else if (/^\/uploads\/[a-z0-9]+\.(png|jpg|jpeg|gif|webp)$/i.test(icon)) {
+        guild.icon = icon;
+      } else {
+        throw new HttpError(400, 'Server icon must be an uploaded image.');
+      }
+    }
     store.scheduleSave();
     broadcastGuild(guild);
-    sendJson(ctx.res, 200, { guild: publicGuild(guild), users: guildUsers(guild) });
+    sendJson(ctx.res, 200, { guild: publicGuild(guild, ctx.user.id), users: guildUsers(guild) });
   });
+
+  function normalizeOverwritesInput(guild, raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    const roleIds = new Set(guild.roles.map((r) => r.id));
+    for (const [roleId, value] of Object.entries(raw)) {
+      if (!roleIds.has(roleId)) continue;
+      const allow = Array.from(new Set((Array.isArray(value?.allow) ? value.allow : []).map(String).filter((p) => PERMISSIONS.includes(p))));
+      const deny = Array.from(new Set((Array.isArray(value?.deny) ? value.deny : []).map(String).filter((p) => PERMISSIONS.includes(p))));
+      if (allow.length || deny.length) out[roleId] = { allow, deny };
+    }
+    return out;
+  }
 
   on('POST', '/api/guilds/:guildId/channels', async (ctx) => {
     const user = requireUser(ctx);
@@ -640,11 +685,11 @@ function createApp(opts = {}) {
     const name = cleanChannelName(body.name);
     if (name.length < 1) throw new HttpError(400, 'Channel name cannot be empty.');
     if (guild.channels.some((c) => c.name === name)) throw new HttpError(409, 'A channel with that name already exists.');
-    const channel = store.addChannel(guild, { name, topic: cleanText(body.topic, 120) });
+    const category = cleanText(body.category, 40);
+    const overwrites = normalizeOverwritesInput(guild, body.overwrites);
+    const channel = store.addChannel(guild, { name, topic: cleanText(body.topic, 120), category, overwrites });
     broadcastGuild(guild);
-    sendJson(ctx.res, 201, {
-      channel: { id: channel.id, name: channel.name, topic: channel.topic, createdAt: channel.createdAt },
-    });
+    sendJson(ctx.res, 201, { channel: publicChannel(channel) });
   });
 
   on('PATCH', '/api/guilds/:guildId/channels/:channelId', async (ctx) => {
@@ -663,11 +708,11 @@ function createApp(opts = {}) {
       patch.name = name;
     }
     if (body.topic != null) patch.topic = cleanText(body.topic, 120);
+    if (body.category != null) patch.category = cleanText(body.category, 40);
+    if (body.overwrites && typeof body.overwrites === 'object') patch.overwrites = normalizeOverwritesInput(guild, body.overwrites);
     store.updateChannel(channel, patch);
     broadcastGuild(guild);
-    sendJson(ctx.res, 200, {
-      channel: { id: channel.id, name: channel.name, topic: channel.topic, createdAt: channel.createdAt },
-    });
+    sendJson(ctx.res, 200, { channel: publicChannel(channel) });
   });
 
   on('DELETE', '/api/guilds/:guildId/channels/:channelId', (ctx) => {
@@ -717,7 +762,7 @@ function createApp(opts = {}) {
     }
     store.setMemberRoles(guild, ctx.params.userId, roleIds);
     broadcastGuild(guild);
-    sendJson(ctx.res, 200, { guild: publicGuild(guild), users: guildUsers(guild) });
+    sendJson(ctx.res, 200, { guild: publicGuild(guild, ctx.user.id), users: guildUsers(guild) });
   });
 
   on('DELETE', '/api/guilds/:guildId/members/:userId', (ctx) => {
@@ -751,7 +796,7 @@ function createApp(opts = {}) {
     });
     if (!role) throw new HttpError(409, 'This server has reached its role limit.');
     broadcastGuild(guild);
-    sendJson(ctx.res, 201, { role: publicRole(role), guild: publicGuild(guild) });
+    sendJson(ctx.res, 201, { role: publicRole(role), guild: publicGuild(guild, ctx.user.id) });
   });
 
   on('PATCH', '/api/guilds/:guildId/roles/:roleId', async (ctx) => {
@@ -772,7 +817,7 @@ function createApp(opts = {}) {
     }
     store.updateRole(role, patch);
     broadcastGuild(guild);
-    sendJson(ctx.res, 200, { role: publicRole(role), guild: publicGuild(guild) });
+    sendJson(ctx.res, 200, { role: publicRole(role), guild: publicGuild(guild, ctx.user.id) });
   });
 
   on('DELETE', '/api/guilds/:guildId/roles/:roleId', (ctx) => {
@@ -784,7 +829,7 @@ function createApp(opts = {}) {
     if (!canManageRole(guild, ctx.user.id, role)) throw new HttpError(403, 'You cannot delete that role.');
     store.deleteRole(guild, role);
     broadcastGuild(guild);
-    sendJson(ctx.res, 200, { ok: true, guild: publicGuild(guild) });
+    sendJson(ctx.res, 200, { ok: true, guild: publicGuild(guild, ctx.user.id) });
   });
 
   on('POST', '/api/guilds/:guildId/boost', async (ctx) => {
@@ -802,13 +847,13 @@ function createApp(opts = {}) {
       );
     }
     broadcastGuild(guild);
-    sendJson(ctx.res, 200, { guild: publicGuild(guild), users: guildUsers(guild) });
+    sendJson(ctx.res, 200, { guild: publicGuild(guild, ctx.user.id), users: guildUsers(guild) });
   });
 
   on('GET', '/api/guilds/:guildId', (ctx) => {
     requireUser(ctx);
     const { guild } = requireGuild(ctx, ctx.params.guildId);
-    sendJson(ctx.res, 200, { guild: publicGuild(guild), users: guildUsers(guild) });
+    sendJson(ctx.res, 200, { guild: publicGuild(guild, ctx.user.id), users: guildUsers(guild) });
   });
 
   on('GET', '/api/channels/:channelId/messages', (ctx) => {
@@ -833,11 +878,11 @@ function createApp(opts = {}) {
     const attachments = validateAttachments(body.attachments);
     if (!content.trim() && !attachments.length) throw new HttpError(400, 'Message cannot be empty.');
     if (ref.type === 'guild') {
-      if (!hasPermission(ref.guild, user.id, 'send_messages')) {
-        throw new HttpError(403, 'You do not have permission to send messages in this server.');
+      if (!hasChannelPermission(ref.guild, ref.channel, user.id, 'send_messages')) {
+        throw new HttpError(403, 'You do not have permission to send messages in this channel.');
       }
-      if (attachments.length && !hasPermission(ref.guild, user.id, 'attach_files')) {
-        throw new HttpError(403, 'You do not have permission to attach files in this server.');
+      if (attachments.length && !hasChannelPermission(ref.guild, ref.channel, user.id, 'attach_files')) {
+        throw new HttpError(403, 'You do not have permission to attach files in this channel.');
       }
       assertUploadBudget(ref, attachments);
     } else {
@@ -899,8 +944,8 @@ function createApp(opts = {}) {
     if (!message) throw new HttpError(404, 'Message not found.');
     const ref = store.channelRef(message.channelId);
     if (!store.canAccessChannel(user.id, ref)) throw new HttpError(403, 'You cannot react to that message.');
-    if (ref.type === 'guild' && !hasPermission(ref.guild, user.id, 'add_reactions')) {
-      throw new HttpError(403, 'You do not have permission to add reactions in this server.');
+    if (ref.type === 'guild' && !hasChannelPermission(ref.guild, ref.channel, user.id, 'add_reactions')) {
+      throw new HttpError(403, 'You do not have permission to add reactions in this channel.');
     }
     store.toggleReaction(message, user.id, emoji);
     hub.broadcast(store.audienceOf(ref), 'reaction', {
@@ -914,8 +959,8 @@ function createApp(opts = {}) {
   on('POST', '/api/channels/:channelId/typing', (ctx) => {
     const user = requireUser(ctx);
     const ref = channelFor(ctx, ctx.params.channelId);
-    if (ref.type === 'guild' && !hasPermission(ref.guild, user.id, 'send_messages')) {
-      throw new HttpError(403, 'You do not have permission to type in this server.');
+    if (ref.type === 'guild' && !hasChannelPermission(ref.guild, ref.channel, user.id, 'send_messages')) {
+      throw new HttpError(403, 'You do not have permission to type in this channel.');
     }
     hit(`typing:${user.id}`, 20, 5000);
     hub.broadcast(store.audienceOf(ref), 'typing', {

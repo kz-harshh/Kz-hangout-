@@ -1,4 +1,4 @@
-import { api, ApiError } from './api.js';
+import { api, ApiError, uploadFile } from './api.js';
 import {
   state, getUser, displayName, guildById, activeGuild, dmById, dmPartner, statusOf, isOnline,
   friendState, mergeUsers, upsertGuild, removeGuild, refreshFriends, hydrate, amMember,
@@ -463,28 +463,79 @@ export function openInvite(guildId) {
   });
 }
 
-export function openCreateChannel(guildId) {  const guild = guildById(guildId);
+function roleChecks(guild, selected = []) {
+  const set = new Set(selected);
+  return (guild.roles || [])
+    .filter((r) => !r.isEveryone)
+    .sort((a, b) => b.position - a.position)
+    .map((r) => `<label class="check-row"><input type="checkbox" value="${esc(r.id)}" ${set.has(r.id) ? 'checked' : ''} /> <span style="color:${esc(r.color || '#dbdee1')}">${esc(r.name)}</span></label>`)
+    .join('') || '<p class="modal-note">Koi role nahi hai. Pehle Server Settings &gt; Roles me role banao.</p>';
+}
+
+function collectChecked(card, selector) {
+  return Array.from(card.querySelectorAll(selector)).filter((el) => el.checked).map((el) => el.value);
+}
+
+export function openCreateChannel(guildId, defaultCategory = '') {
+  const guild = guildById(guildId);
   if (!guild) return;
+  const categories = Array.from(new Set((guild.channels || []).map((c) => (c.category || 'TEXT CHANNELS').trim() || 'TEXT CHANNELS')));
+  if (!categories.length) categories.push('TEXT CHANNELS');
   openModal({
     title: 'Create Channel',
-    body: `<label class="field"><span>Channel name</span><input id="newChannelName" maxlength="32" placeholder="new-channel" /></label>
-      <label class="field"><span>Topic <em>optional</em></span><input id="newChannelTopic" maxlength="120" placeholder="What is this channel about?" /></label>`,
+    body: `<label class="field"><span>Channel name</span><input id="newChannelName" maxlength="48" placeholder="💬-𝑮𝑬𝑵𝑬𝑹𝑨𝑳-𝑪𝑯𝑨𝑻" /></label>
+      <label class="field"><span>Category</span><input id="newChannelCategory" maxlength="40" placeholder="INFO / CHAT / STAFF" value="${esc(defaultCategory || categories[0] || 'TEXT CHANNELS')}" list="catList" /></label>
+      <datalist id="catList">${categories.map((c) => `<option value="${esc(c)}"></option>`).join('')}</datalist>
+      <label class="field"><span>Topic <em>optional</em></span><input id="newChannelTopic" maxlength="120" placeholder="What is this channel about?" /></label>
+      <label class="check-row" style="margin:8px 0"><input type="checkbox" id="newChannelPrivate" /> <span>Private channel (sirf selected roles)</span></label>
+      <div id="privateRoleWrap" style="display:none;margin:6px 0 10px 0;padding-left:2px">
+        <div class="modal-note" style="margin-bottom:6px">Kaun se roles is channel ko dekh/payenge:</div>
+        <div id="privateRoleList">${roleChecks(guild, [])}</div>
+      </div>
+      <label class="check-row" style="margin:8px 0"><input type="checkbox" id="newChannelReadOnly" /> <span>Read-only (members message nahi kar sakte)</span></label>
+      <p class="modal-note">Read-only me sirf owner/admin (Administrator permission) message kar sakenge. Members ko “Done reading? Check out other channels.” dikhega.</p>`,
     footer: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-primary" data-create>Create Channel</button>`,
     onMount(card) {
       card.querySelector('[data-cancel]').onclick = closeModal;
+      const priv = card.querySelector('#newChannelPrivate');
+      const wrap = card.querySelector('#privateRoleWrap');
+      const sync = () => { wrap.style.display = priv.checked ? 'block' : 'none'; };
+      priv.addEventListener('change', sync); sync();
       const create = async () => {
         const name = card.querySelector('#newChannelName').value.trim();
         if (!name) return;
+        const category = card.querySelector('#newChannelCategory').value.trim() || 'TEXT CHANNELS';
+        const readOnly = card.querySelector('#newChannelReadOnly').checked;
+        const isPrivate = priv.checked;
+        const allowedRoles = isPrivate ? collectChecked(card, '#privateRoleList input[type=checkbox]') : [];
+        const everyone = (guild.roles || []).find((r) => r.isEveryone);
+        const overwrites = {};
+        if (everyone && (isPrivate || readOnly)) {
+          const deny = [];
+          if (isPrivate) deny.push('view_channel');
+          if (readOnly) deny.push('send_messages');
+          overwrites[everyone.id] = { allow: [], deny };
+        }
+        if (isPrivate) {
+          for (const roleId of allowedRoles) {
+            const allow = ['view_channel'];
+            if (!readOnly) allow.push('send_messages');
+            overwrites[roleId] = { allow, deny: [] };
+          }
+        }
         try {
           const res = await api('POST', `/api/guilds/${guildId}/channels`, {
             name,
             topic: card.querySelector('#newChannelTopic').value,
+            category,
+            overwrites,
           });
           const fresh = await api('GET', `/api/guilds/${guildId}`);
           upsertGuild(fresh.guild);
           mergeUsers(fresh.users);
           closeModal();
           await openChannel(res.channel.id);
+          render();
           toast(`#${res.channel.name} created`);
         } catch (err) { errorToast(err); }
       };
@@ -536,37 +587,78 @@ export function openEditChannel(channelId) {
   const guild = guildForChannel(channelId);
   const ref = state.channels.get(channelId);
   if (!guild || !ref) return;
+  const everyone = (guild.roles || []).find((r) => r.isEveryone);
+  const ow = (ref.overwrites || {})[everyone?.id] || { allow: [], deny: [] };
+  const isPrivate = (ow.deny || []).includes('view_channel');
+  const isReadOnly = (ow.deny || []).includes('send_messages');
+  const allowedRoles = (guild.roles || []).filter((r) => !r.isEveryone).filter((r) => {
+    const row = (ref.overwrites || {})[r.id];
+    return row && (row.allow || []).includes('view_channel');
+  }).map((r) => r.id);
+  const categories = Array.from(new Set((guild.channels || []).map((c) => (c.category || 'TEXT CHANNELS').trim() || 'TEXT CHANNELS')));
   openModal({
     title: 'Edit Channel',
     subtitle: `#${esc(ref.name)}`,
     body: `
       <label class="field"><span>Channel name</span>
-        <input id="editChannelName" maxlength="32" value="${esc(ref.name)}" />
+        <input id="editChannelName" maxlength="48" value="${esc(ref.name)}" />
       </label>
+      <label class="field"><span>Category</span>
+        <input id="editChannelCategory" maxlength="40" value="${esc(ref.category || 'TEXT CHANNELS')}" list="catList2" />
+      </label>
+      <datalist id="catList2">${categories.map((c) => `<option value="${esc(c)}"></option>`).join('')}</datalist>
       <label class="field"><span>Topic <em>optional</em></span>
         <input id="editChannelTopic" maxlength="120" value="${esc(ref.topic || '')}" placeholder="What is this channel about?" />
-      </label>`,
-    footer: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-primary" data-save>Save Changes</button>`,
+      </label>
+      <label class="check-row" style="margin:8px 0"><input type="checkbox" id="editChannelPrivate" ${isPrivate ? 'checked' : ''} /> <span>Private channel (sirf selected roles)</span></label>
+      <div id="privateRoleWrap" style="display:${isPrivate ? 'block' : 'none'};margin:6px 0 10px 0;padding-left:2px">
+        <div class="modal-note" style="margin-bottom:6px">Kaun se roles is channel ko dekh/payenge:</div>
+        <div id="privateRoleList">${roleChecks(guild, allowedRoles)}</div>
+      </div>
+      <label class="check-row" style="margin:8px 0"><input type="checkbox" id="editChannelReadOnly" ${isReadOnly ? 'checked' : ''} /> <span>Read-only (members message nahi kar sakte)</span></label>
+      <p class="modal-note">Read-only me sirf owner/admin (Administrator permission) message kar sakenge. Private me sirf selected roles + owner/admin dekhenge.</p>`,
+    footer: `<button class="btn btn-danger" data-delete style="margin-right:auto">Delete</button><button class="btn" data-cancel>Cancel</button><button class="btn btn-primary" data-save>Save Changes</button>`,
     onMount(card) {
       card.querySelector('[data-cancel]').onclick = closeModal;
+      const priv = card.querySelector('#editChannelPrivate');
+      const wrap = card.querySelector('#privateRoleWrap');
+      const sync = () => { wrap.style.display = priv.checked ? 'block' : 'none'; };
+      priv.addEventListener('change', sync);
+      card.querySelector('[data-delete]').onclick = () => { closeModal(); confirmDeleteChannel(guild.id, channelId); };
       const save = async () => {
         try {
-          const res = await api('PATCH', `/api/guilds/${guild.id}/channels/${channelId}`, {
-            name: card.querySelector('#editChannelName').value,
-            topic: card.querySelector('#editChannelTopic').value,
-          });
-          state.channels.set(channelId, { ...ref, name: res.channel.name, topic: res.channel.topic });
+          const name = card.querySelector('#editChannelName').value;
+          const category = card.querySelector('#editChannelCategory').value.trim() || 'TEXT CHANNELS';
+          const topic = card.querySelector('#editChannelTopic').value;
+          const readOnly = card.querySelector('#editChannelReadOnly').checked;
+          const isPriv = priv.checked;
+          const allowed = isPriv ? collectChecked(card, '#privateRoleList input[type=checkbox]') : [];
+          const overwrites = {};
+          if (everyone && (isPriv || readOnly)) {
+            const deny = [];
+            if (isPriv) deny.push('view_channel');
+            if (readOnly) deny.push('send_messages');
+            overwrites[everyone.id] = { allow: [], deny };
+          }
+          if (isPriv) {
+            for (const roleId of allowed) {
+              const allow = ['view_channel'];
+              if (!readOnly) allow.push('send_messages');
+              overwrites[roleId] = { allow, deny: [] };
+            }
+          }
+          const res = await api('PATCH', `/api/guilds/${guild.id}/channels/${channelId}`, { name, topic, category, overwrites });
+          state.channels.set(channelId, { ...(state.channels.get(channelId) || {}), name: res.channel.name, topic: res.channel.topic, category: res.channel.category, overwrites: res.channel.overwrites });
           const fresh = await api('GET', `/api/guilds/${guild.id}`);
           upsertGuild(fresh.guild);
           mergeUsers(fresh.users);
-          closeModal();
           render();
+          closeModal();
           toast('Channel updated');
         } catch (err) { errorToast(err); }
       };
       card.querySelector('[data-save]').onclick = save;
       card.querySelector('#editChannelName').addEventListener('keydown', (event) => { if (event.key === 'Enter') save(); });
-      card.querySelector('#editChannelName').focus();
     },
   });
 }
@@ -730,8 +822,21 @@ export function openServerSettings(guildId, initialTab = 'overview') {
   }
 
   function overviewPane() {
+    const iconPreview = guild.icon
+      ? `<img src="${esc(guild.icon)}" alt="icon" style="width:64px;height:64px;border-radius:18px;object-fit:cover;background:#1e1f22" />`
+      : `<div style="width:64px;height:64px;border-radius:18px;background:${avatarGradient(guild.id)};display:grid;place-items:center;font-weight:800;color:#fff">${esc(initials(guild.name))}</div>`;
     return `<div class="settings-pane">
       <h3>Server Overview</h3>
+      <div class="field"><span>Server icon</span>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          ${iconPreview}
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn" data-upload-icon>Upload Icon</button>
+            ${guild.icon ? '<button class="btn" data-remove-icon>Remove</button>' : ''}
+          </div>
+        </div>
+        <p class="modal-note">Optional. Icon nahi doge to server name ke initials dikhenge (jaise <b>${esc(initials(guild.name))}</b>).</p>
+      </div>
       <label class="field"><span>Server name</span><input id="setGuildName" maxlength="48" value="${esc(guild.name)}" /></label>
       <div><button class="btn btn-primary" data-save-name>Save Changes</button></div>
       <label class="field"><span>Invite code</span>
@@ -753,6 +858,37 @@ export function openServerSettings(guildId, initialTab = 'overview') {
     body.querySelector('[data-copy-invite]')?.addEventListener('click', async () => {
       await copyText(guild.invite);
       toast('Invite code copied');
+    });
+    body.querySelector('[data-upload-icon]')?.addEventListener('click', async () => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/png,image/jpeg,image/gif,image/webp';
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        try {
+          const up = await uploadFile(file);
+          const res = await api('PATCH', `/api/guilds/${guildId}`, { icon: up.attachment.url });
+          upsertGuild(res.guild);
+          mergeUsers(res.users);
+          guild = guildById(guildId);
+          render();
+          drawer();
+          toast('Server icon updated');
+        } catch (err) { errorToast(err); }
+      };
+      input.click();
+    });
+    body.querySelector('[data-remove-icon]')?.addEventListener('click', async () => {
+      try {
+        const res = await api('PATCH', `/api/guilds/${guildId}`, { icon: '' });
+        upsertGuild(res.guild);
+        mergeUsers(res.users);
+        guild = guildById(guildId);
+        render();
+        drawer();
+        toast('Server icon removed');
+      } catch (err) { errorToast(err); }
     });
     body.querySelector('[data-save-name]')?.addEventListener('click', async () => {
       const name = body.querySelector('#setGuildName').value.trim();

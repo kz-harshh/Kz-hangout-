@@ -4,7 +4,7 @@ import {
 } from './state.js';
 import {
   esc, initials, avatarGradient, fmtTime, dayLabel, fmtDate, fileSize, boostInfo, isImage, linkify,
-  highestRoleColor, rolesOf, memberOf, permissionsOf, EMOJIS,
+  highestRoleColor, rolesOf, memberOf, permissionsOf, hasChannelPerm, EMOJIS,
 } from './util.js';
 
 /* ---------------------------------- svg ---------------------------------- */
@@ -51,6 +51,9 @@ export function avatarHtml(user, opts = {}) {
 }
 
 function guildIcon(guild, size = 48) {
+  if (guild.icon) {
+    return `<img class="guild-icon guild-icon-img" src="${esc(guild.icon)}" alt="${esc(guild.name)}" style="width:${size}px;height:${size}px;object-fit:cover" />`;
+  }
   return `<div class="guild-icon" style="width:${size}px;height:${size}px;background:${avatarGradient(guild.id)}">${esc(initials(guild.name))}</div>`;
 }
 
@@ -130,28 +133,48 @@ export function renderSidebar() {
 
   if (guild) {
     const info = boostInfo(guild.boostCount);
+    const perms = myPermissions(guild);
+    const canManage = perms.has('*') || perms.has('manage_channels');
+    const groups = [];
+    const seen = new Set();
+    for (const channel of guild.channels) {
+      const cat = (channel.category || 'TEXT CHANNELS').trim() || 'TEXT CHANNELS';
+      const key = cat.toLowerCase();
+      if (!seen.has(key)) { seen.add(key); groups.push({ name: cat, items: [] }); }
+      groups.find((g) => g.name.toLowerCase() === key).items.push(channel);
+    }
+    if (!groups.length) groups.push({ name: 'TEXT CHANNELS', items: [] });
     pane += `
       <div class="guild-head" data-action="guild-menu" data-id="${guild.id}" role="button" tabindex="0">
         <h2>${esc(guild.name)}</h2>
         ${info.level > 0 ? `<span class="pill pill-boost head-badge">💎 ${info.level}</span>` : ''}
         <span class="chev">${ICONS.chevron}</span>
       </div>
-      <div class="channel-section">
-        <span>Text Channels</span>
-        ${myPermissions(guild).has('*') || myPermissions(guild).has('manage_channels')
-          ? `<button data-action="create-channel" data-id="${guild.id}" title="Create channel">${ICONS.plus}</button>` : ''}
-      </div>
-      <div class="channel-list">
-        ${guild.channels.map((channel) => {
-          const active = state.channelId === channel.id && state.view.type === 'guild';
-          const unread = state.unread.get(channel.id) || 0;
-          return `<button class="channel-link${active ? ' is-active' : ''}" data-action="channel" data-id="${channel.id}" title="${esc(channel.name)}">
-            <span class="hash">#</span><span class="name">${esc(channel.name)}</span>
-            ${unread ? `<span class="unread">${unread > 99 ? '99+' : unread}</span>` : ''}
-          </button>`;
-        }).join('')}
-      </div>
-      <div class="channel-section"><span>Members</span><span style="margin-left:auto;text-transform:none;font-weight:600">${guild.members.length}</span></div>
+      ${groups.map((group) => `
+        <div class="channel-section">
+          <span>${esc(group.name)}</span>
+          ${canManage ? `<button data-action="create-channel" data-id="${guild.id}" data-category="${esc(group.name)}" title="Create channel">${ICONS.plus}</button>` : ''}
+        </div>
+        <div class="channel-list">
+          ${group.items.map((channel) => {
+            const active = state.channelId === channel.id && state.view.type === 'guild';
+            const unread = state.unread.get(channel.id) || 0;
+            const everyone = (guild.roles || []).find((r) => r.isEveryone);
+            const ow = (channel.overwrites || {})[everyone?.id] || {};
+            const isPrivate = (ow.deny || []).includes('view_channel');
+            const isReadOnly = (ow.deny || []).includes('send_messages');
+            const icon = isPrivate ? '🔒' : (isReadOnly ? '📢' : '#');
+            return `<button class="channel-link${active ? ' is-active' : ''}" data-action="channel" data-id="${channel.id}" data-guild="${guild.id}" title="${esc(channel.name)}">
+              <span class="hash">${icon}</span><span class="name">${esc(channel.name)}</span>
+              ${canManage ? `<span class="chan-gear" data-action="edit-channel" data-guild="${guild.id}" data-id="${channel.id}" title="Channel settings">⚙</span>` : ''}
+              ${unread ? `<span class="unread">${unread > 99 ? '99+' : unread}</span>` : ''}
+            </button>`;
+          }).join('')}
+        </div>`).join('')}
+      <div class="channel-section"><span>Server</span><span style="margin-left:auto;text-transform:none;font-weight:600">${guild.members.length}</span></div>
+      ${canManage ? `<button class="channel-link" data-action="create-category" data-id="${guild.id}">
+        <span class="hash">+</span><span class="name">Create Channel / Category</span>
+      </button>` : ''}
       <button class="channel-link" data-action="open-invite" data-id="${guild.id}">
         <span class="hash">${ICONS.personAdd}</span><span class="name">Invite People</span>
       </button>
@@ -433,7 +456,7 @@ export function renderMessages({ stickToBottom = false } = {}) {
     const first = group[0];
     const day = new Date(first.createdAt).toDateString();
     if (day !== lastDay) {
-      pane += `<div class="day-divider"><span>${esc(dayLabel(first.createdAt))}</span></div>`;
+      html += `<div class="day-divider"><span>${esc(dayLabel(first.createdAt))}</span></div>`;
       lastDay = day;
     }
     html += messageGroupHtml(group, guild, ref);
@@ -572,27 +595,57 @@ export function renderComposer() {
   const tray = document.getElementById('uploadTray');
   const hint = document.getElementById('uploadHint');
   const input = document.getElementById('composerInput');
+  const sendBtn = document.getElementById('sendBtn');
+  const attachBtn = document.getElementById('attachBtn');
+  const emojiBtn = document.getElementById('emojiBtn');
   if (!composer) return;
   const show = Boolean(state.channelId) && state.view.type !== 'friends';
   composer.hidden = !show;
   if (!show) return;
 
   const guild = activeGuild();
+  const ref = currentRef();
   const info = guild ? boostInfo(guild.boostCount) : null;
   const limit = info ? Math.min(info.uploadMB, 100) : 10;
   if (hint) hint.textContent = `${limit} MB per file`;
-  const perms = guild ? permissionsOf(guild, state.me?.id) : null;
-  const canSend = !guild || perms.has('*') || perms.has('send_messages');
+  const canSend = !guild || hasChannelPerm(guild, ref, state.me?.id, 'send_messages');
   composer.classList.toggle('disabled', !canSend);
-  if (input && input.dataset.channel !== String(state.channelId)) {
-    input.dataset.channel = String(state.channelId);
-    input.value = state.drafts.get(state.channelId) || '';
-    autoGrow(input);
+  if (input) {
+    input.disabled = !canSend;
+    if (input.dataset.channel !== String(state.channelId)) {
+      input.dataset.channel = String(state.channelId);
+      input.value = state.drafts.get(state.channelId) || '';
+      autoGrow(input);
+    }
+    if (!canSend && guild) {
+      input.placeholder = 'You do not have permission to send messages in this channel.';
+      input.value = '';
+    } else {
+      input.placeholder = state.view.type === 'dm'
+        ? `Message @${esc(displayName(getUser(dmPartner(activeDm()))))}`
+        : `Message #${esc(ref?.name || '')}`;
+    }
   }
-  if (input) input.placeholder = state.view.type === 'dm' ? `Message @${esc(displayName(getUser(dmPartner(activeDm()))))}` : `Message #${esc(currentRef()?.name || '')}`;
+  if (sendBtn) sendBtn.disabled = !canSend;
+  if (attachBtn) attachBtn.disabled = !canSend;
+  if (emojiBtn) emojiBtn.disabled = !canSend;
+
+  // Read-only announcement notice
+  let notice = composer.querySelector('.readonly-notice');
+  if (!canSend && guild) {
+    if (!notice) {
+      notice = document.createElement('div');
+      notice.className = 'readonly-notice';
+      composer.appendChild(notice);
+    }
+    notice.innerHTML = `<span class="readonly-icon">📢</span><span><b>Read-only channel.</b> Sirf owner/admin message kar sakte hain. <span style="color:var(--text-muted)">Done reading? Check out other channels.</span></span>`;
+    notice.hidden = false;
+  } else if (notice) {
+    notice.hidden = true;
+  }
 
   if (tray) {
-    tray.hidden = !state.pending.length;
+    tray.hidden = !state.pending.length || !canSend;
     tray.innerHTML = state.pending.map((file, index) => `
       <div class="upload-chip">
         ${isImage(file.type, file.url) ? `<img src="${esc(file.url)}" alt="" />` : '<span class="file-ico">📄</span>'}

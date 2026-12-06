@@ -251,8 +251,8 @@ test('channel creation requires manage_channels and validates names', async (t) 
   assert.equal(memberTry.status, 403);
   const created = await owner.client.post(`/api/guilds/${guild.id}/channels`, { name: 'Off Topic!', topic: 'banter' });
   assert.equal(created.status, 201);
-  assert.equal(created.data.channel.name, 'off-topic');
-  const dup = await owner.client.post(`/api/guilds/${guild.id}/channels`, { name: 'off topic' });
+  assert.equal(created.data.channel.name, 'Off Topic!');
+  const dup = await owner.client.post(`/api/guilds/${guild.id}/channels`, { name: 'Off Topic!' });
   assert.equal(dup.status, 409);
   const renamed = await owner.client.patch(`/api/guilds/${guild.id}/channels/${created.data.channel.id}`, { topic: 'hello' });
   assert.equal(renamed.status, 200);

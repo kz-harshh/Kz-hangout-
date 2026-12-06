@@ -8,7 +8,7 @@ import { render, renderMessages, renderSidebar, renderRail, renderTyping, render
 import {
   toast, errorToast, openMenu, openStatusMenu, openProfile, openEditProfile, openAddFriend,
   openCreateServer, openJoinServer, openInvite, openCreateChannel, openGuildMenu, openServerSettings,
-  openEmojiPicker, openLightbox, openNewDm, confirmAction, closePopover, closeModal, openChannelMenu,
+  openEmojiPicker, openLightbox, openNewDm, confirmAction, closePopover, closeModal, openChannelMenu, openEditChannel,
 } from './overlays.js';
 import { openChannel, selectGuild, goFriends, openDmWith, startHome } from './nav.js';
 import { boostInfo, esc } from './util.js';
@@ -320,7 +320,13 @@ document.addEventListener('click', async (event) => {
         openServerSettings(id, 'boosts');
         break;
       case 'create-channel':
-        openCreateChannel(id);
+        openCreateChannel(id, target.dataset.category || '');
+        break;
+      case 'create-category':
+        openCreateChannel(id, '');
+        break;
+      case 'edit-channel':
+        openEditChannel(target.dataset.id);
         break;
       case 'add-server':
         openCreateServer();

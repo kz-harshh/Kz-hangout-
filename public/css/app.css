@@ -1258,3 +1258,20 @@ svg { width: 20px; height: 20px; display: block; }
   40% { box-shadow: 0 0 0 3px rgba(88, 101, 242, 0.55); }
 }
 .flash { animation: flamePulse 0.8s ease; }
+
+/* channel settings gear */
+.channel-link { position: relative; }
+.chan-gear { margin-left: auto; opacity: 0; font-size: 13px; color: var(--muted); padding: 2px 4px; border-radius: 4px; flex: none; }
+.channel-link:hover .chan-gear { opacity: 1; }
+.chan-gear:hover { color: var(--text); background: rgba(255,255,255,0.06); }
+.channel-link .unread + .chan-gear { margin-left: 4px; }
+
+/* read-only notice */
+.readonly-notice { display: flex; align-items: flex-start; gap: 10px; padding: 10px 4px 2px; color: var(--muted); font-size: 13px; line-height: 1.4; }
+.readonly-notice[hidden] { display: none !important; }
+.readonly-icon { font-size: 18px; line-height: 1; }
+.composer.disabled .composer-row { opacity: 0.55; }
+
+/* check rows in modals */
+.check-row { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); margin: 4px 0; cursor: pointer; }
+.check-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--blurple); }
