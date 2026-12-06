@@ -901,9 +901,11 @@ async function createApp(opts = {}) {
       content,
       attachments,
     });
+    const mentionEveryone = /(^|\s)@everyone(\b|$)/i.test(content);
     hub.broadcast(store.audienceOf(ref), 'message:new', {
       message: publicMessage(message),
       user: publicUser(user),
+      mentionEveryone,
     });
     sendJson(ctx.res, 201, { message: publicMessage(message) });
   });

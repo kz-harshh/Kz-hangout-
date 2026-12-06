@@ -128,18 +128,35 @@ function connect() {
       const channelId = data.message.channelId;
       addMessage(data.message, data.user);
       if (data.message.authorId) clearTypingFor(data.message.authorId, channelId);
+      const fromOther = data.message.authorId !== state.me?.id;
+      const mentionedEveryone = Boolean(data.mentionEveryone) && fromOther;
+      if (mentionedEveryone) {
+        const ch = state.channels.get(channelId);
+        const who = data.user?.displayName || data.user?.username || 'Someone';
+        const where = ch?.name ? `#${ch.name}` : 'a channel';
+        toast(`${who} mentioned @everyone in ${where}`);
+        try {
+          if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+            new Notification(`${who} mentioned @everyone`, { body: `${where}: ${(data.message.content || '').slice(0, 120)}` });
+          }
+        } catch { /* ignore */ }
+      }
       if (channelId === state.channelId && state.view.type !== 'friends') {
         renderMessages({ stickToBottom: true });
         renderTyping();
+        if (mentionedEveryone) {
+          bumpUnread(channelId);
+          renderRail();
+          renderSidebar();
+        }
       } else {
         bumpUnread(channelId);
         renderRail();
         renderSidebar();
         if (state.view.type === 'dm' || state.view.type === 'guild') renderHeader();
       }
-      if (data.message.authorId !== state.me?.id) {
+      if (fromOther) {
         renderTitle();
-        if (document.hidden) return;
       }
     },
     'message:update': (data) => {
