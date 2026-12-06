@@ -757,7 +757,6 @@ async function createApp(opts = {}) {
     const user = requireUser(ctx);
     const body = await ctx.json();
     const { guild } = requireGuild(ctx, ctx.params.guildId, { permission: 'manage_roles' });
-    if (ctx.params.userId === guild.ownerId) throw new HttpError(400, 'You cannot change the owner’s roles.');
     const target = store.memberOf(guild, ctx.params.userId);
     if (!target) throw new HttpError(404, 'That member is not in this server.');
     const roleIds = Array.isArray(body.roleIds) ? body.roleIds : [];

@@ -1079,11 +1079,11 @@ export function openServerSettings(guildId, initialTab = 'overview') {
           <div class="mm-meta">
             <div class="mm-name">${esc(displayName(user))}</div>
             <div class="mm-roles">@${esc(user.username)}${isOwner ? ' · Owner' : ''}${member.roles?.length ? ` · ${member.roles.length} role(s)` : ''}</div>
-            ${isOwner ? '' : `<div class="role-checks">
+            <div class="role-checks">
               ${assignable.length ? assignable.map((role) => `<label class="role-check" style="border-color:${myRoles.has(role.id) ? role.color : '#3f4147'};${canManageRoles ? '' : 'opacity:.6;cursor:not-allowed;'}">
                 <input type="checkbox" data-assign="${member.userId}" data-role="${role.id}" ${myRoles.has(role.id) ? 'checked' : ''} ${canManageRoles ? '' : 'disabled'} />${esc(role.name)}
               </label>`).join('') : '<span class="muted">No roles yet. Roles tab me role banao.</span>'}
-            </div>`}
+            </div>
           </div>
           ${isOwner || member.userId === state.me.id ? '' : `<button class="btn btn-danger btn-sm" data-kick="${member.userId}">Kick</button>`}
         </div>`;
