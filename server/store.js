@@ -14,20 +14,55 @@ const {
 
 function createDbPool(connectionString) {
   if (!connectionString) return null;
-  let Pg;
-  try { Pg = require('pg'); } catch (err) {
-    console.error('[kzh] DATABASE_URL set but pg package is not installed. Run: npm install');
-    throw err;
+
+  // Prefer pg if installed.
+  try {
+    const Pg = require('pg');
+    const pool = new Pg.Pool({
+      connectionString,
+      ssl: /sslmode=require/i.test(connectionString) ? { rejectUnauthorized: false } : undefined,
+      max: 2,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
+    });
+    pool.on('error', (err) => console.error('[kzh] pg pool error:', err.message));
+    return pool;
+  } catch {
+    // Fall back to Neon HTTP SQL (no npm dependency).
   }
-  const pool = new Pg.Pool({
-    connectionString,
-    ssl: /sslmode=require/i.test(connectionString) ? { rejectUnauthorized: false } : undefined,
-    max: 2,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 10000,
-  });
-  pool.on('error', (err) => console.error('[kzh] pg pool error:', err.message));
-  return pool;
+
+  const url = new URL(connectionString);
+  const endpointHost = url.hostname; // e.g. ep-xxx.ap-southeast-1.aws.neon.tech
+  const sqlUrl = `https://${endpointHost}/sql`;
+
+  return {
+    async query(text, params) {
+      const res = await fetch(sqlUrl, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'neon-connection-string': connectionString,
+        },
+        body: JSON.stringify({ query: text, params: params || [] }),
+      });
+      const body = await res.text();
+      let data;
+      try { data = JSON.parse(body); } catch { data = null; }
+      if (!res.ok) {
+        const msg = (data && (data.message || data.error)) || body.slice(0, 300) || `HTTP ${res.status}`;
+        throw new Error(`Neon SQL error (${res.status}): ${msg}`);
+      }
+      // Neon HTTP returns { rows, fields, rowCount, command } (and sometimes rowAsArray false)
+      if (Array.isArray(data)) {
+        // batch response; take last statement result
+        const last = data[data.length - 1] || {};
+        return { rows: last.rows || [], rowCount: last.rowCount || 0 };
+      }
+      return { rows: (data && data.rows) || [], rowCount: (data && data.rowCount) || 0 };
+    },
+    async end() {},
+    on() {},
+  };
 }
 
 const DB_VERSION = 3;

@@ -45,7 +45,5 @@ main().catch((err) => {
   process.exit(1);
 });
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('uncaughtException', (err) => console.error('[kzh] uncaught', err));
 process.on('unhandledRejection', (err) => console.error('[kzh] unhandled', err));
