@@ -295,8 +295,18 @@ export function openEditProfile() {
   if (!me) return;
   openModal({
     title: 'Edit Profile',
-    subtitle: 'Apna naam, bio aur accent colour set karo.',
+    subtitle: 'Apna naam, bio, photo aur accent colour set karo.',
     body: `
+      <div class="field"><span>Profile photo</span>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          ${avatarHtml(me, { size: 64, showStatus: false })}
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn" data-upload-avatar>Upload Photo</button>
+            ${me.avatar ? '<button class="btn" data-remove-avatar>Remove</button>' : ''}
+          </div>
+        </div>
+        <p class="modal-note">Optional. Photo nahi doge to initials dikhenge.</p>
+      </div>
       <label class="field"><span>Display name</span>
         <input id="editDisplayName" maxlength="32" value="${esc(me.displayName)}" />
       </label>
@@ -313,6 +323,37 @@ export function openEditProfile() {
     footer: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-primary" data-save>Save Changes</button>`,
     onMount(card) {
       card.querySelector('[data-cancel]').onclick = closeModal;
+      card.querySelector('[data-upload-avatar]')?.addEventListener('click', async () => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/png,image/jpeg,image/gif,image/webp';
+        input.onchange = async () => {
+          const file = input.files?.[0];
+          if (!file) return;
+          try {
+            const up = await uploadFile(file);
+            const res = await api('PATCH', '/api/me', { avatar: up.attachment.url });
+            mergeUsers([res.user]);
+            state.me = res.user;
+            closeModal();
+            render();
+            openEditProfile();
+            toast('Profile photo updated');
+          } catch (err) { errorToast(err); }
+        };
+        input.click();
+      });
+      card.querySelector('[data-remove-avatar]')?.addEventListener('click', async () => {
+        try {
+          const res = await api('PATCH', '/api/me', { avatar: '' });
+          mergeUsers([res.user]);
+          state.me = res.user;
+          closeModal();
+          render();
+          openEditProfile();
+          toast('Profile photo removed');
+        } catch (err) { errorToast(err); }
+      });
       const accentInput = card.querySelector('#editAccent');
       card.querySelectorAll('[data-color]').forEach((button) => {
         button.addEventListener('click', () => {

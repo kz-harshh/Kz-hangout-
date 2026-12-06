@@ -41,12 +41,16 @@ function normalizeUser(input) {
   if (!input || typeof input !== 'object' || !input.id || !input.username) return null;
   const username = str(input.username, 20).toLowerCase();
   if (!username) return null;
+  const avatar = typeof input.avatar === 'string' && /^\/uploads\/[a-z0-9]+\.(png|jpg|jpeg|gif|webp)$/i.test(input.avatar)
+    ? input.avatar
+    : '';
   return {
     id: String(input.id),
     username,
     displayName: str(input.displayName, 32) || username,
     passwordHash: String(input.passwordHash || ''),
     accent: color(input.accent),
+    avatar,
     bio: str(input.bio, 190),
     status: ['online', 'idle', 'dnd'].includes(input.status) ? input.status : 'online',
     createdAt: num(input.createdAt, Date.now()),
@@ -391,6 +395,7 @@ class Store {
       displayName: displayName || username,
       passwordHash,
       accent: accent || '#5865f2',
+      avatar: '',
       bio: '',
       status: 'online',
       createdAt: Date.now(),
@@ -417,6 +422,11 @@ class Store {
     }
     if (typeof patch.bio === 'string') user.bio = str(patch.bio, 190);
     if (typeof patch.accent === 'string' && /^#[0-9a-f]{6}$/i.test(patch.accent)) user.accent = patch.accent.toLowerCase();
+    if (typeof patch.avatar === 'string') {
+      const avatar = patch.avatar.trim();
+      if (!avatar) user.avatar = '';
+      else if (/^\/uploads\/[a-z0-9]+\.(png|jpg|jpeg|gif|webp)$/i.test(avatar)) user.avatar = avatar;
+    }
     if (['online', 'idle', 'dnd'].includes(patch.status)) user.status = patch.status;
     this.scheduleSave();
     return user;

@@ -42,9 +42,12 @@ export function avatarHtml(user, opts = {}) {
   const gradient = avatarGradient(user?.id || name);
   const crown = opts.crown ? '<span class="crown">👑</span>' : '';
   const gem = opts.gem ? '<span class="gem">💎</span>' : '';
+  const inner = user?.avatar
+    ? `<img class="av-img" src="${esc(user.avatar)}" alt="${esc(name)}" style="width:100%;height:100%;object-fit:cover;display:block" />`
+    : esc(initials(name));
   return `
     <div class="av${square}" style="width:${size}px;height:${size}px;font-size:${Math.max(10, Math.round(size * 0.36))}px" title="${esc(name)}">
-      <div class="av-inner" style="background:${gradient}">${esc(initials(name))}</div>
+      <div class="av-inner" style="background:${gradient}">${inner}</div>
       ${showDot ? `<span class="dot ${status}" style="width:${dot}px;height:${dot}px;border-width:${Math.max(2, Math.round(dot / 4))}px"></span>` : ''}
       ${crown}${gem}
     </div>`;

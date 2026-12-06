@@ -125,6 +125,7 @@ function createApp(opts = {}) {
       username: user.username,
       displayName: user.displayName,
       accent: user.accent,
+      avatar: user.avatar || '',
       bio: user.bio,
       createdAt: user.createdAt,
       status: user.id === selfId || isOnline(user) ? user.status : 'offline',
@@ -597,10 +598,16 @@ function createApp(opts = {}) {
     if (typeof body.bio === 'string' && body.bio.length > MAX_BIO) {
       throw new HttpError(400, `Bio cannot be longer than ${MAX_BIO} characters.`);
     }
+    if (body.avatar !== undefined) {
+      const avatar = String(body.avatar || '').trim();
+      if (avatar && !/^\/uploads\/[a-z0-9]+\.(png|jpg|jpeg|gif|webp)$/i.test(avatar)) {
+        throw new HttpError(400, 'Profile photo must be an uploaded image.');
+      }
+    }
     store.updateUser(user, body);
     const after = publicUser(user, user.id);
     hub.broadcast(store.audienceForUser(user.id), 'user:update', { user: after });
-    if (before.displayName !== after.displayName || before.accent !== after.accent || before.bio !== after.bio) {
+    if (before.displayName !== after.displayName || before.accent !== after.accent || before.bio !== after.bio || before.avatar !== after.avatar) {
       for (const guild of store.guildsForUser(user.id)) broadcastGuild(guild);
     }
     sendJson(ctx.res, 200, { user: after });
